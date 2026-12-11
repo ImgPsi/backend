@@ -18,8 +18,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - `docs/fases/01-login.md` com o plano técnico detalhado da Fase 1, atualizado para refletir o que foi implementado.
 - `docs/decisions/template.md` para registrar decisões arquiteturais (ADR).
 
-### Pendente
-- Deploy real no Render + Neon (hoje só roda localmente com SQLite).
+### Implantado
+- Deploy em produção: Render (`https://imgpsi.onrender.com`, Swagger em `/api/docs/`) + Neon (Postgres).
 
 ## [0.0.0] — Repositório criado
 

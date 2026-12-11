@@ -1,8 +1,8 @@
 # Fase 1 — Login e autenticação
 
-Status: **implementada** · Depende de: Fase 0 (concluída)
+Status: **implementada, backend em produção** · Depende de: Fase 0 (concluída)
 
-Backend com 30 testes automatizados (`pytest`) passando, lint limpo (`ruff`), schema OpenAPI gerando sem erro. Frontend com `tsc --noEmit` e `ng build` (desenvolvimento) verdes. Testado manualmente contra um `runserver` real com `curl` (login de psicóloga e de paciente, ponta a ponta). **Falta**: rodar `ng serve` + `runserver` juntos num navegador de verdade (incluindo viewport mobile) e fazer o primeiro deploy real (Neon + Render + Vercel) — ver critérios de pronto no fim deste arquivo.
+Backend com 30 testes automatizados (`pytest`) passando, lint limpo (`ruff`), schema OpenAPI gerando sem erro. Frontend com `tsc --noEmit` e `ng build` (desenvolvimento) verdes. Testado manualmente contra um `runserver` real com `curl` (login de psicóloga e de paciente, ponta a ponta). Backend publicado no Render (`https://imgpsi.onrender.com`, Swagger em `/api/docs/`) e `environment.prod.ts` do frontend já aponta para lá. **Falta**: publicar o frontend na Vercel e testar o par em produção num navegador de verdade (incluindo viewport mobile) — ver critérios de pronto no fim deste arquivo.
 
 ## Objetivo
 
@@ -56,6 +56,7 @@ Trocar o login simulado por autenticação real, criando o backend Django do zer
 - [ ] Login de psicóloga e acesso/cadastro de paciente funcionando fim a fim num navegador de verdade (`ng serve` + `runserver`), em desktop **e** em viewport mobile (≤ 420px) — ainda não rodado interativamente.
 - [ ] Guards redirecionando corretamente quando o token expira no meio da sessão (não só no load inicial) — lógica implementada (token+refresh decodificados), mas sem teste manual ainda.
 - [x] `.env.example` do backend cobre as variáveis necessárias para rodar localmente.
-- [ ] Deploy real: Neon (Postgres), Render (API) e troca de `environment.prod.ts` pela URL real.
+- [x] Deploy do backend: Neon (Postgres) + Render (`https://imgpsi.onrender.com/api`), `environment.prod.ts` atualizado com a URL real.
+- [ ] Deploy do frontend na Vercel e teste fim a fim contra o backend em produção.
 - [x] `CHANGELOG.md` dos dois repositórios atualizado.
 - [ ] Nenhuma decisão difícil de reverter ficou sem ADR — até agora nenhuma decisão desta fase exigiu um (formato de token e estratégia de refresh seguiram o padrão do `simplejwt`); revisar se isso mudar.
