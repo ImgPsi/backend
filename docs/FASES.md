@@ -2,7 +2,7 @@
 
 > Este arquivo existe **igual nos dois repositórios** (`frontend` e `backend`) porque descreve o produto como um todo, não uma camada isolada. Ao editar, atualize os dois.
 >
-> Estado hoje (referência): frontend em Angular 22 com **todas as telas navegáveis e dados simulados** (`Store` + `localStorage`, sem servidor). Backend em Django ainda **sem código** (só `README.md`/`LICENSE`), com stack e serviços gratuitos já decididos (ver `README.md` do backend).
+> Estado hoje (referência): backend Django criado (app `accounts`), com login/cadastro/convite/logout/troca de senha reais e testados (`pytest`, 30 testes). Frontend fala com essa API para autenticação (`Store` + `AuthApi` + `TokenStorage`); o resto (site, agenda, pacientes…) ainda é simulado em `localStorage`, ligando nas próximas fases. Falta rodar o par frontend+backend juntos num navegador de verdade e fazer o deploy real (Neon/Render/Vercel) — ver `docs/fases/01-login.md`.
 >
 > Regra fixa para **todas** as fases abaixo: **web e mobile são obrigatórios na mesma entrega**, não fases separadas. Não existe app nativo separado — "mobile" é o mesmo Angular, responsivo, rodando como PWA instalável (ver `frontend/public/manifest.webmanifest`). Um app nativo empacotado (Capacitor) só entra em avaliação na Fase 11, e mesmo assim consumiria a mesma API. Cada fase só é considerada concluída se a tela/fluxo novo foi validado em viewport mobile (≤ 420px) **e** desktop.
 
@@ -18,7 +18,7 @@
 | Fase | Nome | Status |
 |---|---|---|
 | 0 | Fundação e padrões | concluída |
-| 1 | Login e autenticação | não iniciada |
+| 1 | Login e autenticação | implementada — falta testar localmente ponta a ponta e fazer o deploy |
 | 2 | Cadastro, perfil e pacientes | não iniciada |
 | 3 | Blog público e "Meu site" | não iniciada |
 | 4 | Agendamento | não iniciada |
@@ -44,23 +44,26 @@
 
 Objetivo: sair do login simulado (`Store.entrarPsicologa`/`entrarPaciente`, senha em `localStorage`) para autenticação real, com o backend Django criado do zero e banco Postgres (Neon) conectado.
 
-Entra nesta fase:
-- Projeto Django criado (`config/`, app `accounts`) seguindo a estrutura sugerida no `README.md` do backend.
-- Modelo de usuário cobrindo os dois papéis (`psicóloga` e `paciente`), já que hoje são dois fluxos de login distintos no frontend (`entrarPsicologa`, guard `pacienteGuard`).
-- Autenticação por JWT (`djangorestframework-simplejwt`), endpoints de login para cada papel, refresh e logout.
-- CORS liberado só para o domínio do frontend (`django-cors-headers`).
-- Frontend: `Store` passa a chamar a API via `HttpClient` nos pontos de login/logout, mantendo a mesma interface pública para não quebrar as telas que já consomem `store.login()`.
-- Guards (`psicologaGuard`, `pacienteGuard`) passam a validar um token real, não só um signal em memória.
-- Tela de carregamento amigável na primeira chamada (Render gratuito "dorme"), nas telas `/entrar` e `/site/:slug/acesso`.
-- Teste manual em viewport mobile (login é a primeira tela que qualquer paciente vê pelo celular, no link do blog).
+Status: **implementada** (backend com 30 testes automatizados passando; frontend compilando e com build de desenvolvimento verde). Falta: rodar o par localmente num navegador de verdade (`ng serve` + `python manage.py runserver`) para validar os fluxos visualmente, inclusive em viewport mobile, e fazer o primeiro deploy real (Neon + Render + trocar `environment.prod.ts`).
 
-Não entra nesta fase (fica para a Fase 2): cadastro completo de psicóloga com CRP validado contra fonte oficial, recuperação de senha, 2FA. Ver detalhamento técnico em `docs/fases/01-login.md`.
+O que entrou:
+- Projeto Django criado (`config/`, app `accounts`), seguindo a estrutura sugerida no `README.md` do backend.
+- Modelo de usuário (`Usuario`, login por e-mail) + dois perfis (`PerfilPsicologa`, `Paciente`), cobrindo os dois papéis que o frontend já esperava (`Login` em `models.ts`).
+- Endpoints reais: login e cadastro de psicóloga, login e autocadastro de paciente (a partir do blog), ativação de convite (`/convite/:codigo`), refresh, logout (com blacklist de refresh token) e troca de senha. Todos documentados em `/api/docs` (`drf-spectacular`).
+- CORS liberado só para o domínio do frontend (`django-cors-headers`), variáveis de ambiente em `.env.example`.
+- Comando `seed_demo` recria as contas de demonstração (`isabela@exemplo.com`, `rafael@exemplo.com`, convite `convite-carlos`) no banco real.
+- Frontend: `Store` chama a API (`AuthApi` + `HttpClient`) nos métodos de conta e acesso, que viraram `async` mas mantiveram nome e parâmetros. Token JWT guardado em `TokenStorage`, separado do `DemoState`; um interceptor HTTP renova o access token sozinho num 401. Guards continuam a mesma lógica, agora validando um token de verdade.
+- Tela de carregamento (texto + botão desabilitado) em `/entrar` e `/site/:slug/acesso`, avisando que a primeira chamada pode demorar (Render gratuito "dorme").
+- O restante do perfil da psicóloga/paciente (site, agenda, atendimento…) continua simulado localmente — ver nota em `CLAUDE.md` dos dois repositórios sobre como o `id` real do backend "reivindica" o registro de demonstração que já existia.
+
+Não entrou (fica para a Fase 2): validar o CRP contra o cadastro oficial do Conselho (hoje só confere o formato `RR/NNNNNN`), recuperação de senha, 2FA, e o CRUD completo de pacientes pela psicóloga (`adicionarPaciente` ainda é só local). Ver detalhamento técnico em `docs/fases/01-login.md`.
 
 ## Fase 2 — Cadastro, perfil e pacientes
 
-- Persistir no banco o que hoje é simulado em `Perfil`, `Atendimento` e `Paciente` (`frontend/src/app/data/models.ts`).
-- Cadastro de psicóloga (`/cadastro`) e fluxo de convite de paciente (`/convite/:codigo`) passam a criar registros reais, não só entradas no `DemoState`.
-- CRUD de pacientes pela psicóloga (`/psicologa/pacientes`, `/novo`, `/:id`) via API.
+- Validar o CRP contra o cadastro oficial do Conselho (hoje só o formato é checado, na Fase 1).
+- Persistir no banco o que hoje é simulado em `Perfil`, `Atendimento` e `Paciente` (`frontend/src/app/data/models.ts`) além do que a Fase 1 já cobriu (nome, e-mail, CPF, CRP).
+- CRUD de pacientes pela psicóloga (`/psicologa/pacientes`, `/novo`, `/:id`) via API — hoje `adicionarPaciente` só cria um registro local; é essa fase que cria o convite de verdade no backend.
+- Recuperação de senha ("esqueci minha senha") e, se fizer sentido, 2FA.
 - Upload de foto de perfil ainda local (reduzido no navegador) — Cloudinary entra na Fase 3 junto com as imagens do blog, para não duplicar trabalho.
 
 ## Fase 3 — Blog público e "Meu site"

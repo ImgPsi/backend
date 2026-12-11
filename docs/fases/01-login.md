@@ -1,57 +1,61 @@
 # Fase 1 — Login e autenticação
 
-Status: não iniciada · Depende de: Fase 0 (concluída)
+Status: **implementada** · Depende de: Fase 0 (concluída)
+
+Backend com 30 testes automatizados (`pytest`) passando, lint limpo (`ruff`), schema OpenAPI gerando sem erro. Frontend com `tsc --noEmit` e `ng build` (desenvolvimento) verdes. Testado manualmente contra um `runserver` real com `curl` (login de psicóloga e de paciente, ponta a ponta). **Falta**: rodar `ng serve` + `runserver` juntos num navegador de verdade (incluindo viewport mobile) e fazer o primeiro deploy real (Neon + Render + Vercel) — ver critérios de pronto no fim deste arquivo.
 
 ## Objetivo
 
 Trocar o login simulado por autenticação real, criando o backend Django do zero (hoje o repositório só tem `README.md`/`LICENSE`) e conectando ao Postgres (Neon). É a primeira fase com backend porque nenhuma outra tela funciona de verdade sem o usuário estar autenticado contra um banco real.
 
-## Situação atual (ponto de partida)
+## Situação de partida (antes desta fase)
 
-- `frontend/src/app/data/store.ts`: `entrarPsicologa(email, senha)` e o acesso do paciente comparam contra o `DemoState` guardado no `localStorage`. Não há servidor.
+- `frontend/src/app/data/store.ts`: `entrarPsicologa(email, senha)` e o acesso do paciente comparavam contra o `DemoState` guardado no `localStorage`. Não havia servidor.
 - `frontend/src/app/data/models.ts`: `Login = { tipo: 'psicologa'; psiId } | { tipo: 'paciente'; psiId; pacienteId }` — dois papéis, duas telas de entrada (`/entrar` para psicóloga, `/site/:slug/acesso` para paciente).
-- `frontend/src/app/data/guards.ts`: `psicologaGuard` e `pacienteGuard` leem um signal em memória — não há verificação de token.
-- `frontend/src/app/pages/auth/`: `entrar.ts`, `cadastro.ts`, `acesso-paciente.ts`, `convite.ts` já têm o layout e a validação de formulário prontos; só trocam a chamada ao `Store` por uma chamada HTTP.
+- `frontend/src/app/data/guards.ts`: `psicologaGuard` e `pacienteGuard` liam um signal em memória — não havia verificação de token.
 - `backend/`: vazio. Stack já decidida no `README.md` (Django 5.2 LTS, DRF, `simplejwt`, Neon, Render, `django-cors-headers`).
 
-## Escopo desta fase
+## O que foi implementado
 
-### Backend
+### Backend (`apps/accounts`)
 
-1. Criar o projeto Django (`config/`) e o app `accounts`, seguindo a estrutura de `backend/README.md`.
-2. Modelo de usuário: usar o `User` padrão do Django para autenticação (e-mail como `USERNAME_FIELD`) e dois modelos de perfil (`PerfilPsicologa`, ligado 1-para-1, e `Paciente`, ligado à psicóloga responsável) — reflete o `Login` com dois papéis que o frontend já espera.
-3. Endpoints mínimos:
-   - `POST /api/auth/login/psicologa/` — e-mail + senha → access/refresh token.
-   - `POST /api/auth/login/paciente/` — e-mail + senha (ou código de convite, para o primeiro acesso) → access/refresh token.
-   - `POST /api/auth/refresh/`
-   - `POST /api/auth/logout/` (blacklist do refresh token).
-4. `djangorestframework-simplejwt` com blacklist de refresh token habilitada.
-5. `django-cors-headers` liberando só o domínio da Vercel (variável de ambiente, nunca hardcoded).
-6. Variáveis de ambiente desde o início: `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS` — documentar em `.env.example`.
-7. Testes: pelo menos login com credencial certa, login com credencial errada, token expirado, e um paciente tentando acessar rota de psicóloga (e vice-versa).
+- Modelo `Usuario` (login por e-mail, sem `username`) + `PerfilPsicologa` (nome, CPF, CRP, slug) + `Paciente` (ligado à psicóloga, com `convite_codigo`/`ativo` para o fluxo de convite).
+- Endpoints, todos sob `/api/auth/` (documentados em `/api/docs`, `drf-spectacular`):
+  - `POST psicologa/cadastro/`, `POST psicologa/login/`, `GET psicologa/perfil/` (exige token de psicóloga)
+  - `POST paciente/login/`, `POST paciente/cadastro/` (autocadastro a partir do blog), `GET paciente/convite/<codigo>/` (dados para a tela de convite), `POST paciente/convite/ativar/`, `GET paciente/perfil/` (exige token de paciente)
+  - `POST refresh/`, `POST logout/` (blacklist do refresh token), `POST senha/` (trocar senha autenticado)
+- Toda resposta de login/cadastro de paciente inclui um resumo da psicóloga (`id`, `nomeCompleto`, `slug`, `crp`) — o frontend precisa disso para manter um registro local consistente (ver abaixo).
+- CRP validado só no **formato** (`RR/NNNNNN`) — confronto com o cadastro oficial do Conselho é Fase 2.
+- Comando `python manage.py seed_demo` recria as contas de demonstração direto no banco: `isabela@exemplo.com` / `demo123` (psicóloga, slug `isabela-maria`), `rafael@exemplo.com` / `demo123` (paciente ativo) e o convite pendente `convite-carlos`.
+- Testes em `apps/accounts/tests/test_auth.py`: login certo/errado dos dois papéis, cadastro (inclusive geração de slug único), convite (ativação e impossibilidade de reuso), refresh, logout invalidando o refresh token, paciente barrado em rota de psicóloga e vice-versa, troca de senha.
 
 ### Frontend
 
-1. `environment.ts` / `environment.prod.ts` com `apiUrl` (hoje não existe nenhum arquivo de ambiente, só o `Store`).
-2. Interceptor HTTP para anexar o access token e tratar 401 (tentar refresh antes de redirecionar para `/entrar`).
-3. `Store.entrarPsicologa` e o equivalente de paciente passam a chamar a API, guardando o token (não a senha) — a interface pública do `Store` continua igual para não obrigar a reescrever as telas que já o consomem.
-4. `psicologaGuard` e `pacienteGuard` validam o token (presença + expiração), não só o signal.
-5. Estado de carregamento explícito nas duas telas de entrada (`/entrar`, `/site/:slug/acesso`): o backend no plano gratuito do Render "dorme" após 15 min e leva ~1 min para acordar — sem isso a primeira tentativa de login parece travada.
-6. **Mobile**: `/site/:slug/acesso` é a tela que o paciente abre pelo link que a psicóloga manda (tipicamente WhatsApp, no celular). Validar nesta fase, explicitamente em viewport ≤ 420px: teclado não cobre o botão de enviar, estado de erro é legível, o aviso de "acordando o servidor" não quebra o layout.
+- `src/environments/environment.ts`/`environment.prod.ts` com `apiUrl` (produção ainda aponta para um placeholder — falta o deploy real no Render, ver `backend/README.md`).
+- `src/app/data/token-storage.ts`: guarda os tokens JWT (separado do `DemoState`), decodifica o token para derivar `login` (sem round-trip à API) e persiste em `localStorage` numa chave própria.
+- `src/app/data/auth-api.ts`: chamadas HTTP de autenticação, só consumidas pelo `Store`.
+- `src/app/data/auth-interceptor.ts`: anexa o access token e tenta um refresh automático num 401 antes de desistir.
+- `Store` (`data/store.ts`): os métodos de "Contas e acesso" (`entrarPsicologa`, `cadastrarPsicologa`, `entrarPaciente`, `cadastrarPaciente`, `ativarConvite`, `trocarSenha`, `conviteInfo`) viraram `async`, mas mantiveram nome e parâmetros — as telas que os chamam agora usam `await`. `entrarDemo` virou um atalho que chama o login real com as credenciais de demonstração, em vez de forjar um login local.
+- **Ponte com os dados simulados**: o resto do perfil (site, agenda, atendimento, notas de sessão…) ainda não existe no backend (Fase 2+). Ao logar/cadastrar de verdade, o `Store` cria ou atualiza um registro local sob o **id real** devolvido pela API — e se já existir um registro de demonstração com o mesmo slug (psicóloga) ou mesmo e-mail/código de convite (paciente), ele é "reivindicado" (só troca o id), em vez de duplicado. É assim que a conta de demonstração da Isabela continua com toda a agenda/pacientes simulados depois do primeiro login real.
+- Guards (`psicologaGuard`, `pacienteGuard`) não precisaram mudar — já liam `store.login()`, que agora deriva do token de verdade.
+- Estado de carregamento (texto + botão desabilitado) em `/entrar` e `/site/:slug/acesso`, avisando que a primeira chamada pode demorar (Render gratuito "dorme" após 15 min sem tráfego).
 
 ### Fora de escopo (fica para depois)
 
-- Cadastro completo de psicóloga com validação de CRP contra fonte oficial (Fase 2).
+- Validar o CRP contra o cadastro oficial do Conselho (Fase 2) — hoje só o formato é checado.
 - Recuperação de senha / "esqueci minha senha" (Fase 2 ou um ADR específico, porque envolve e-mail transacional).
 - 2FA (`django-allauth` headless) — só entra se a validação do MVP pedir.
 - Login social — fora do roadmap atual; se entrar, vira uma fase própria.
+- CRUD completo de pacientes pela psicóloga (`adicionarPaciente` continua só local) — Fase 2.
 
 ## Critérios de pronto
 
-- [ ] Login de psicóloga funciona fim a fim contra o banco real (Neon), em desktop e em viewport mobile.
-- [ ] Login/acesso de paciente funciona fim a fim, incluindo o caso de primeiro acesso por convite.
-- [ ] Logout invalida o refresh token (testável: tentar reusar o token depois do logout deve falhar).
-- [ ] Guards redirecionam corretamente quando o token expira no meio da sessão (não só no load inicial).
-- [ ] `.env.example` cobre todas as variáveis necessárias para rodar localmente.
-- [ ] `CHANGELOG.md` dos dois repositórios atualizado; status desta fase marcado como `concluída` em `docs/FASES.md`.
-- [ ] Se alguma decisão difícil de reverter foi tomada (ex.: formato do token, estratégia de refresh), há um ADR em `docs/decisions/`.
+- [x] Backend: suíte de testes cobrindo login certo/errado, cadastro, convite, refresh, logout e acesso cruzado entre papéis — `pytest` verde (30/30).
+- [x] Backend: testado manualmente com `curl` contra um `runserver` real (login de psicóloga e de paciente retornam token válido).
+- [x] Frontend: `tsc --noEmit` e `ng build --configuration development` sem erros depois da integração.
+- [ ] Login de psicóloga e acesso/cadastro de paciente funcionando fim a fim num navegador de verdade (`ng serve` + `runserver`), em desktop **e** em viewport mobile (≤ 420px) — ainda não rodado interativamente.
+- [ ] Guards redirecionando corretamente quando o token expira no meio da sessão (não só no load inicial) — lógica implementada (token+refresh decodificados), mas sem teste manual ainda.
+- [x] `.env.example` do backend cobre as variáveis necessárias para rodar localmente.
+- [ ] Deploy real: Neon (Postgres), Render (API) e troca de `environment.prod.ts` pela URL real.
+- [x] `CHANGELOG.md` dos dois repositórios atualizado.
+- [ ] Nenhuma decisão difícil de reverter ficou sem ADR — até agora nenhuma decisão desta fase exigiu um (formato de token e estratégia de refresh seguiram o padrão do `simplejwt`); revisar se isso mudar.

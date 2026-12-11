@@ -1,0 +1,12 @@
+[tool.ruff]
+line-length = 120
+exclude = ["**/migrations/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+# RUF012: o padrão do Django/DRF é declarar `permission_classes = [...]` como
+# atributo de classe mutável — não vale a pena lutar contra isso aqui.
+ignore = ["RUF012"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apps", "config"]
