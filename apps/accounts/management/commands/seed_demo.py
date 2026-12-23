@@ -17,7 +17,9 @@ class Command(BaseCommand):
             self.stdout.write("Dados de demonstração já existem — nada a fazer.")
             return
 
-        usuario_psi = Usuario.objects.create_user(email="isabela@exemplo.com", password="demo123")
+        usuario_psi = Usuario.objects.create_user(
+            email="isabela@exemplo.com", password="demo123", email_verificado=True
+        )
         psicologa = PerfilPsicologa.objects.create(
             usuario=usuario_psi,
             nome_completo="Isabela Maria Gomes",
@@ -26,7 +28,9 @@ class Command(BaseCommand):
             slug="isabela-maria",
         )
 
-        usuario_pac = Usuario.objects.create_user(email="rafael@exemplo.com", password="demo123")
+        usuario_pac = Usuario.objects.create_user(
+            email="rafael@exemplo.com", password="demo123", email_verificado=True
+        )
         Paciente.objects.create(
             usuario=usuario_pac,
             psicologa=psicologa,

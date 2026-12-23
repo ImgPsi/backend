@@ -16,7 +16,7 @@ def api():
 
 @pytest.fixture
 def psicologa(db):
-    usuario = Usuario.objects.create_user(email="isabela@exemplo.com", password="demo123")
+    usuario = Usuario.objects.create_user(email="isabela@exemplo.com", password="demo123", email_verificado=True)
     return PerfilPsicologa.objects.create(
         usuario=usuario,
         nome_completo="Isabela Maria Gomes",
@@ -28,7 +28,7 @@ def psicologa(db):
 
 @pytest.fixture
 def paciente_ativo(db, psicologa):
-    usuario = Usuario.objects.create_user(email="rafael@exemplo.com", password="demo123")
+    usuario = Usuario.objects.create_user(email="rafael@exemplo.com", password="demo123", email_verificado=True)
     return Paciente.objects.create(
         usuario=usuario,
         psicologa=psicologa,
@@ -98,7 +98,9 @@ class TestCadastroPsicologa:
         )
         assert resp.status_code == 201
         assert resp.data["psicologa"]["slug"] == "ana-paula-silva"
-        assert "access" in resp.data
+        assert "access" not in resp.data
+        assert resp.data["email"] == "ana@exemplo.com"
+        assert Usuario.objects.get(email="ana@exemplo.com").email_verificado is False
 
     def test_cadastro_email_duplicado(self, api, psicologa):
         resp = api.post(
@@ -196,6 +198,8 @@ class TestCadastroPaciente:
         assert resp.status_code == 201
         assert resp.data["paciente"]["nome"] == "Luiza Fernandes"
         assert resp.data["psicologa"]["slug"] == "isabela-maria"
+        assert "access" not in resp.data
+        assert Usuario.objects.get(email="luiza@exemplo.com").email_verificado is False
 
     def test_cadastro_email_duplicado(self, api, paciente_ativo):
         resp = api.post(
@@ -237,9 +241,11 @@ class TestConvite:
         )
         assert resp.status_code == 200
         assert resp.data["psicologa"]["slug"] == "isabela-maria"
+        assert "access" not in resp.data
         paciente_convite.refresh_from_db()
         assert paciente_convite.ativo is True
         assert paciente_convite.convite_codigo is None
+        assert paciente_convite.usuario.email_verificado is False
 
         resp2 = api.post(
             "/api/auth/paciente/convite/ativar/", {"codigo": "convite-carlos", "senha": "outraSenha"}, format="json"
@@ -358,3 +364,138 @@ class TestTrocarSenha:
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
         resp = api.post("/api/auth/senha/", {"atual": "errada", "nova": "novaSenha1"}, format="json")
         assert resp.status_code == 400
+
+
+class TestVerificacaoEmail:
+    """Fase 1 — confirmação de e-mail obrigatória antes do login (ver CHANGELOG)."""
+
+    def _token_valido(self, usuario):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        from apps.accounts.tokens import gerador_token_verificacao
+
+        uid = urlsafe_base64_encode(force_bytes(usuario.pk))
+        return uid, gerador_token_verificacao.make_token(usuario)
+
+    def test_login_bloqueado_antes_de_confirmar(self, api, db):
+        usuario = Usuario.objects.create_user(email="sem-confirmar@exemplo.com", password="demo123")
+        PerfilPsicologa.objects.create(
+            usuario=usuario, nome_completo="Sem Confirmar", cpf="000.000.000-00", crp="02/555555", slug="sem-confirmar"
+        )
+        resp = api.post(
+            "/api/auth/psicologa/login/",
+            {"email": "sem-confirmar@exemplo.com", "senha": "demo123"},
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert resp.data["codigo"][0] == "email_nao_verificado"
+
+    def test_cadastro_dispara_envio_e_verificar_libera_login(self, api, db, monkeypatch):
+        enviados = []
+        monkeypatch.setattr(
+            "apps.accounts.emails.enviar_email",
+            lambda destinatario, assunto, html: enviados.append(destinatario) or True,
+        )
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Marina Alves",
+                "email": "marina@exemplo.com",
+                "cpf": "111.222.333-44",
+                "crp": "02/333333",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201
+        assert enviados == ["marina@exemplo.com"]
+
+        usuario = Usuario.objects.get(email="marina@exemplo.com")
+        login_antes = api.post(
+            "/api/auth/psicologa/login/", {"email": "marina@exemplo.com", "senha": "senha123"}, format="json"
+        )
+        assert login_antes.status_code == 400
+
+        uid, token = self._token_valido(usuario)
+        verificar = api.post("/api/auth/verificar-email/", {"uid": uid, "token": token}, format="json")
+        assert verificar.status_code == 200
+        assert "access" in verificar.data
+        assert verificar.data["email"] == "marina@exemplo.com"
+        assert verificar.data["psicologa"]["slug"] == "marina-alves"
+        usuario.refresh_from_db()
+        assert usuario.email_verificado is True
+
+        login_depois = api.post(
+            "/api/auth/psicologa/login/", {"email": "marina@exemplo.com", "senha": "senha123"}, format="json"
+        )
+        assert login_depois.status_code == 200
+
+    def test_verificar_email_token_invalido(self, api, psicologa):
+        uid, _ = self._token_valido(psicologa.usuario)
+        resp = api.post("/api/auth/verificar-email/", {"uid": uid, "token": "token-invalido"}, format="json")
+        assert resp.status_code == 400
+
+    def test_verificar_email_uid_invalido(self, api, db):
+        resp = api.post("/api/auth/verificar-email/", {"uid": "lixo-invalido", "token": "qualquer"}, format="json")
+        assert resp.status_code == 400
+
+    def test_token_nao_pode_ser_reusado_apos_confirmar(self, api, db):
+        usuario = Usuario.objects.create_user(email="repete@exemplo.com", password="demo123")
+        PerfilPsicologa.objects.create(
+            usuario=usuario, nome_completo="Repete", cpf="000.000.000-00", crp="02/444444", slug="repete"
+        )
+        uid, token = self._token_valido(usuario)
+        primeira = api.post("/api/auth/verificar-email/", {"uid": uid, "token": token}, format="json")
+        assert primeira.status_code == 200
+
+        segunda = api.post("/api/auth/verificar-email/", {"uid": uid, "token": token}, format="json")
+        assert segunda.status_code == 400
+
+    def test_reenviar_verificacao_nao_revela_se_email_existe(self, api, db, monkeypatch):
+        enviados = []
+        monkeypatch.setattr(
+            "apps.accounts.emails.enviar_email",
+            lambda destinatario, assunto, html: enviados.append(destinatario) or True,
+        )
+        resp_existe = api.post(
+            "/api/auth/reenviar-verificacao/", {"email": "naoexiste@exemplo.com"}, format="json"
+        )
+        assert resp_existe.status_code == 204
+        assert enviados == []  # e-mail não cadastrado: não dispara, mas a resposta é a mesma
+
+    def test_reenviar_verificacao_para_email_pendente_envia_de_novo(self, api, db, monkeypatch):
+        enviados = []
+        monkeypatch.setattr(
+            "apps.accounts.emails.enviar_email",
+            lambda destinatario, assunto, html: enviados.append(destinatario) or True,
+        )
+        Usuario.objects.create_user(email="pendente@exemplo.com", password="demo123")
+        resp = api.post("/api/auth/reenviar-verificacao/", {"email": "pendente@exemplo.com"}, format="json")
+        assert resp.status_code == 204
+        assert enviados == ["pendente@exemplo.com"]
+
+    def test_reenviar_verificacao_ja_confirmado_nao_envia(self, api, psicologa, monkeypatch):
+        enviados = []
+        monkeypatch.setattr(
+            "apps.accounts.emails.enviar_email",
+            lambda destinatario, assunto, html: enviados.append(destinatario) or True,
+        )
+        resp = api.post("/api/auth/reenviar-verificacao/", {"email": "isabela@exemplo.com"}, format="json")
+        assert resp.status_code == 204
+        assert enviados == []
+
+    def test_reenviar_verificacao_tem_limite_de_taxa(self, api, db):
+        # Usa a taxa real configurada (`DEFAULT_THROTTLE_RATES`, hoje "3/hour") em vez de
+        # sobrescrever via `settings`: `ScopedRateThrottle.THROTTLE_RATES` é lido uma vez
+        # na importação do módulo, então um `override_settings` no meio do teste não
+        # altera a taxa já usada pela classe.
+        from django.core.cache import cache
+
+        cache.clear()  # outros testes já chamaram este endpoint; isola a contagem do throttle
+        Usuario.objects.create_user(email="limite@exemplo.com", password="demo123")
+        for _ in range(3):
+            resp = api.post("/api/auth/reenviar-verificacao/", {"email": "limite@exemplo.com"}, format="json")
+            assert resp.status_code == 204
+        bloqueado = api.post("/api/auth/reenviar-verificacao/", {"email": "limite@exemplo.com"}, format="json")
+        assert bloqueado.status_code == 429

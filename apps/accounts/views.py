@@ -2,6 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 
@@ -14,7 +15,10 @@ from .serializers import (
     LoginPacienteSerializer,
     LoginPsicologaSerializer,
     LogoutSerializer,
+    ReenviarVerificacaoSerializer,
     TrocarSenhaSerializer,
+    VerificarEmailSerializer,
+    iniciar_verificacao_de_email,
 )
 
 # As views usam APIView puro (não GenericAPIView) porque a resposta
@@ -34,6 +38,12 @@ class LoginPsicologaView(APIView):
 
 
 class CadastroPsicologaView(APIView):
+    """
+    Não loga automaticamente: a conta nasce com `email_verificado=False`
+    e só vira utilizável depois de confirmar o e-mail (ver
+    `VerificarEmailView`) — por isso a resposta aqui não tem tokens.
+    """
+
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(request=CadastroPsicologaSerializer, responses=OpenApiTypes.OBJECT)
@@ -41,7 +51,15 @@ class CadastroPsicologaView(APIView):
         serializer = CadastroPsicologaSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         usuario, perfil = serializer.save()
-        return Response(serializer.tokens(usuario, perfil), status=status.HTTP_201_CREATED)
+        iniciar_verificacao_de_email(usuario)
+        return Response(
+            {
+                "detail": "Conta criada! Enviamos um link de confirmação para o seu e-mail.",
+                "email": usuario.email,
+                "psicologa": {"slug": perfil.slug},
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class LoginPacienteView(APIView):
@@ -55,6 +73,8 @@ class LoginPacienteView(APIView):
 
 
 class CadastroPacienteView(APIView):
+    """Mesma regra de `CadastroPsicologaView`: sem login automático antes de confirmar o e-mail."""
+
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(request=CadastroPacienteSerializer, responses=OpenApiTypes.OBJECT)
@@ -62,7 +82,16 @@ class CadastroPacienteView(APIView):
         serializer = CadastroPacienteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         usuario, paciente = serializer.save()
-        return Response(serializer.tokens(usuario, paciente), status=status.HTTP_201_CREATED)
+        iniciar_verificacao_de_email(usuario)
+        return Response(
+            {
+                "detail": "Conta criada! Enviamos um link de confirmação para o seu e-mail.",
+                "email": usuario.email,
+                "paciente": {"nome": paciente.nome},
+                "psicologa": {"slug": paciente.psicologa.slug},
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ConviteInfoView(APIView):
@@ -89,6 +118,13 @@ class ConviteInfoView(APIView):
 
 
 class AtivarConviteView(APIView):
+    """
+    Se a conta já existia e já tinha o e-mail confirmado antes (ex.:
+    reativação de um acesso desativado), loga direto — já houve prova de
+    posse do e-mail. Senão, mesma regra do cadastro: sem tokens até
+    confirmar.
+    """
+
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(request=AtivarConviteSerializer, responses=OpenApiTypes.OBJECT)
@@ -96,7 +132,16 @@ class AtivarConviteView(APIView):
         serializer = AtivarConviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         usuario, paciente = serializer.save()
-        return Response(serializer.tokens(usuario, paciente))
+        if usuario.email_verificado:
+            return Response(serializer.tokens(usuario, paciente))
+        iniciar_verificacao_de_email(usuario)
+        return Response(
+            {
+                "detail": "Acesso criado! Enviamos um link de confirmação para o seu e-mail.",
+                "email": usuario.email,
+                "psicologa": {"slug": paciente.psicologa.slug},
+            }
+        )
 
 
 class LogoutView(APIView):
@@ -159,3 +204,36 @@ class MeuPerfilPacienteView(APIView):
                 "psiId": paciente.psicologa_id,
             }
         )
+
+
+class VerificarEmailView(APIView):
+    """`POST /api/auth/verificar-email/` — confirma e já devolve tokens (ver docstring do serializer)."""
+
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(request=VerificarEmailSerializer, responses=OpenApiTypes.OBJECT)
+    def post(self, request):
+        serializer = VerificarEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        usuario = serializer.save()
+        return Response(serializer.tokens(usuario))
+
+
+class ReenviarVerificacaoView(APIView):
+    """
+    `POST /api/auth/reenviar-verificacao/` — limitado por IP
+    (`DEFAULT_THROTTLE_RATES["reenviar-verificacao"]` em
+    `config/settings.py`) pra não virar um jeito de mandar e-mail em
+    massa pra qualquer endereço.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "reenviar-verificacao"
+
+    @extend_schema(request=ReenviarVerificacaoSerializer, responses={204: None})
+    def post(self, request):
+        serializer = ReenviarVerificacaoSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(status=status.HTTP_204_NO_CONTENT)

@@ -42,6 +42,11 @@ class Usuario(AbstractBaseUser, PermissionsMixin):
     """
 
     email = models.EmailField("e-mail", unique=True)
+    email_verificado = models.BooleanField(
+        "e-mail verificado",
+        default=False,
+        help_text="Confirmado por link enviado ao cadastrar/ativar o acesso — login é bloqueado até isso ser True.",
+    )
     is_active = models.BooleanField("ativo", default=True)
     is_staff = models.BooleanField("equipe (admin)", default=False)
     criado_em = models.DateTimeField("criado em", default=timezone.now)

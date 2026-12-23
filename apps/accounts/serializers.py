@@ -10,11 +10,14 @@ o estado de login só decodificando o access token, sem outra chamada.
 import re
 
 from django.contrib.auth import authenticate
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.text import slugify
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Paciente, PerfilPsicologa, Usuario
+from .tokens import gerador_token_verificacao
 
 CRP_RE = re.compile(r"^\d{2}/\d{4,6}$")
 
@@ -24,6 +27,28 @@ def _tokens_para(usuario: Usuario, claims: dict) -> dict:
     for chave, valor in claims.items():
         refresh[chave] = valor
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+def _exigir_email_verificado(usuario: Usuario) -> None:
+    if not usuario.email_verificado:
+        raise serializers.ValidationError(
+            {"detail": "Confirme seu e-mail antes de entrar.", "codigo": "email_nao_verificado"}
+        )
+
+
+def iniciar_verificacao_de_email(usuario: Usuario) -> None:
+    """
+    Gera o link de uso único e dispara o e-mail (melhor esforço — ver
+    `emails.enviar_email`). Chamado logo após criar a conta (cadastro de
+    psicóloga/paciente, ativação de convite) e por
+    `ReenviarVerificacaoSerializer`.
+    """
+    # Import local: evita puxar a dependência `requests` em todo lugar que importa este módulo.
+    from .emails import enviar_verificacao_email
+
+    uid = urlsafe_base64_encode(force_bytes(usuario.pk))
+    token = gerador_token_verificacao.make_token(usuario)
+    enviar_verificacao_email(usuario, uid=uid, token=token)
 
 
 def _resumo_psicologa(psicologa: PerfilPsicologa) -> dict:
@@ -47,6 +72,7 @@ class LoginPsicologaSerializer(serializers.Serializer):
         usuario = authenticate(email=dados["email"].strip().lower(), password=dados["senha"])
         if usuario is None or not hasattr(usuario, "perfil_psicologa"):
             raise serializers.ValidationError("E-mail ou senha incorretos.")
+        _exigir_email_verificado(usuario)
         dados["usuario"] = usuario
         return dados
 
@@ -124,6 +150,7 @@ class LoginPacienteSerializer(serializers.Serializer):
         paciente = getattr(usuario, "perfil_paciente", None) if usuario else None
         if not usuario or not paciente or paciente.psicologa_id != psicologa.id or not paciente.ativo:
             raise serializers.ValidationError("E-mail ou senha incorretos.")
+        _exigir_email_verificado(usuario)
         dados["usuario"] = usuario
         dados["paciente"] = paciente
         return dados
@@ -228,6 +255,79 @@ class AtivarConviteSerializer(serializers.Serializer):
             "paciente": {"id": paciente.id, "nome": paciente.nome},
             "psicologa": _resumo_psicologa(paciente.psicologa),
         }
+
+
+# ---------------------------------------------------------------------------
+# Confirmação de e-mail
+# ---------------------------------------------------------------------------
+class VerificarEmailSerializer(serializers.Serializer):
+    """
+    `POST /api/auth/verificar-email/` — chamado pela tela
+    `/verificar-email/:uid/:token` (o link clicado no e-mail aponta pro
+    frontend, que só então faz este POST; um `GET` direto no backend
+    deixaria o link vulnerável a ser "clicado" sozinho por scanner de
+    e-mail corporativo, consumindo o token sem o usuário ver a tela).
+    """
+
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+    def validate(self, dados):
+        try:
+            pk = force_str(urlsafe_base64_decode(dados["uid"]))
+            usuario = Usuario.objects.get(pk=pk)
+        except (Usuario.DoesNotExist, ValueError, TypeError, OverflowError, UnicodeDecodeError):
+            raise serializers.ValidationError("Link de confirmação inválido.")
+        if not gerador_token_verificacao.check_token(usuario, dados["token"]):
+            raise serializers.ValidationError("Link de confirmação inválido ou expirado.")
+        dados["usuario"] = usuario
+        return dados
+
+    def save(self, **kwargs) -> Usuario:
+        usuario: Usuario = self.validated_data["usuario"]
+        if not usuario.email_verificado:
+            usuario.email_verificado = True
+            usuario.save(update_fields=["email_verificado"])
+        return usuario
+
+    def tokens(self, usuario: Usuario) -> dict:
+        """
+        Confirmar já loga — evita mais uma volta e-mail → tela de login.
+        Inclui `email` (os outros `tokens()` não precisam, porque o
+        frontend já tem o e-mail digitado no formulário de login/cadastro
+        — aqui o único dado de entrada é o link, uid+token).
+        """
+        if hasattr(usuario, "perfil_psicologa"):
+            perfil = usuario.perfil_psicologa
+            return {
+                **_tokens_para(usuario, {"tipo": "psicologa", "psi_id": perfil.id}),
+                "email": usuario.email,
+                "psicologa": {"id": perfil.id, "nomeCompleto": perfil.nome_completo, "slug": perfil.slug},
+            }
+        paciente = usuario.perfil_paciente
+        return {
+            **_tokens_para(usuario, {"tipo": "paciente", "psi_id": paciente.psicologa_id, "paciente_id": paciente.id}),
+            "email": usuario.email,
+            "paciente": {"id": paciente.id, "nome": paciente.nome},
+            "psicologa": _resumo_psicologa(paciente.psicologa),
+        }
+
+
+class ReenviarVerificacaoSerializer(serializers.Serializer):
+    """
+    `POST /api/auth/reenviar-verificacao/` — sempre "sucede" (a view
+    sempre devolve 204), exista ou não o e-mail e esteja ele verificado
+    ou não: não é a essa resposta que cabe revelar se um e-mail tem
+    conta no ImgPsi (mesma lógica de qualquer "esqueci minha senha").
+    """
+
+    email = serializers.EmailField()
+
+    def save(self, **kwargs) -> None:
+        email = self.validated_data["email"].strip().lower()
+        usuario = Usuario.objects.filter(email=email, email_verificado=False).first()
+        if usuario:
+            iniciar_verificacao_de_email(usuario)
 
 
 # ---------------------------------------------------------------------------

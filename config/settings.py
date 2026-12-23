@@ -100,6 +100,10 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("rest_framework_simplejwt.authentication.JWTAuthentication",),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Só o "reenviar confirmação" usa throttle por enquanto (`ScopedRateThrottle`,
+    # ver `apps/accounts/views.ReenviarVerificacaoView`) — é o único endpoint
+    # público que dispara e-mail a partir só de um endereço informado.
+    "DEFAULT_THROTTLE_RATES": {"reenviar-verificacao": "3/hour"},
 }
 
 SIMPLE_JWT = {
@@ -119,3 +123,16 @@ SPECTACULAR_SETTINGS = {
 CORS_ALLOWED_ORIGINS = [
     o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:4200").split(",") if o.strip()
 ]
+
+# URL do frontend (sem barra no final) — usada só pra montar o link de
+# confirmação de e-mail (`/verificar-email/:uid/:token`). Cai no primeiro
+# domínio liberado de CORS quando a variável não é definida à parte.
+FRONTEND_URL = os.environ.get("FRONTEND_URL", CORS_ALLOWED_ORIGINS[0] if CORS_ALLOWED_ORIGINS else "http://localhost:4200")
+
+# E-mail transacional via Brevo (ver `CLAUDE.md` → "Stack e decisões já
+# tomadas" e `apps/accounts/emails.py`). Sem `BREVO_API_KEY`, o envio só
+# fica registrado em log (não quebra cadastro/login) — é assim que os
+# testes automatizados rodam, sem precisar de chave nenhuma.
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+EMAIL_REMETENTE = os.environ.get("EMAIL_REMETENTE", "imgpsi.app@gmail.com")
+EMAIL_RESPONDER_PARA = os.environ.get("EMAIL_RESPONDER_PARA", "imgpsi.app@gmail.com")

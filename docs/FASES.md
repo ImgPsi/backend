@@ -2,7 +2,7 @@
 
 > Este arquivo existe **igual nos dois repositórios** (`frontend` e `backend`) porque descreve o produto como um todo, não uma camada isolada. Ao editar, atualize os dois.
 >
-> Estado hoje (referência): backend Django criado (app `accounts`), com login/cadastro/convite/logout/troca de senha reais e testados (`pytest`, 30 testes). Frontend fala com essa API para autenticação (`Store` + `AuthApi` + `TokenStorage`); o resto (site, agenda, pacientes…) ainda é simulado em `localStorage`, ligando nas próximas fases. Falta rodar o par frontend+backend juntos num navegador de verdade e fazer o deploy real (Neon/Render/Vercel) — ver `docs/fases/01-login.md`.
+> Estado hoje (referência): backend Django criado (app `accounts`), com login/cadastro/convite/logout/troca de senha/confirmação de e-mail reais e testados (`pytest`, 39 testes). Frontend fala com essa API para autenticação (`Store` + `AuthApi` + `TokenStorage`); o resto (site, agenda, pacientes…) ainda é simulado em `localStorage`, ligando nas próximas fases. Falta rodar o par frontend+backend juntos num navegador de verdade e fazer o deploy real (Neon/Render/Vercel) — ver `docs/fases/01-login.md`.
 >
 > Regra fixa para **todas** as fases abaixo: **web e mobile são obrigatórios na mesma entrega**, não fases separadas. Não existe app nativo separado — "mobile" é o mesmo Angular, responsivo, rodando como PWA instalável (ver `frontend/public/manifest.webmanifest`). Um app nativo empacotado (Capacitor) só entra em avaliação na Fase 11, e mesmo assim consumiria a mesma API. Cada fase só é considerada concluída se a tela/fluxo novo foi validado em viewport mobile (≤ 420px) **e** desktop.
 
@@ -53,6 +53,7 @@ O que entrou:
 - CORS liberado só para o domínio do frontend (`django-cors-headers`), variáveis de ambiente em `.env.example`.
 - Comando `seed_demo` recria as contas de demonstração (`isabela@exemplo.com`, `rafael@exemplo.com`, convite `convite-carlos`) no banco real.
 - Frontend: `Store` chama a API (`AuthApi` + `HttpClient`) nos métodos de conta e acesso, que viraram `async` mas mantiveram nome e parâmetros. Token JWT guardado em `TokenStorage`, separado do `DemoState`; um interceptor HTTP renova o access token sozinho num 401. Guards continuam a mesma lógica, agora validando um token de verdade.
+- Confirmação de e-mail obrigatória antes do login (ver `backend/docs/decisions/0001-confirmacao-de-email-obrigatoria.md`): cadastro/autocadastro/convite não logam mais na hora, e-mail de confirmação via Resend, link `/verificar-email/:uid/:token` no frontend. Validação de CRP contra o Conselho e verificação de telefone (SMS) ficaram **adiadas por decisão explícita** (sem API pública gratuita do CFP e custo por SMS, respectivamente) — ver o mesmo ADR.
 - Tela de carregamento (texto + botão desabilitado) em `/entrar` e `/site/:slug/acesso`, avisando que a primeira chamada pode demorar (Render gratuito "dorme").
 - O restante do perfil da psicóloga/paciente (site, agenda, atendimento…) continua simulado localmente — ver nota em `CLAUDE.md` dos dois repositórios sobre como o `id` real do backend "reivindica" o registro de demonstração que já existia.
 

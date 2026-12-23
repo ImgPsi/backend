@@ -48,7 +48,7 @@ Ver `README.md` para a tabela completa (serviços gratuitos para o MVP e opçõe
 | Banco | Neon Postgres (plano Free) — não usar o Postgres do Render, que expira em 30 dias |
 | Arquivos | Cloudinary (plano Free) — disco do Render é apagado a cada deploy |
 | Estáticos | WhiteNoise |
-| E-mail | Brevo ou Resend (planos gratuitos) |
+| E-mail | **Brevo** (plano gratuito, 300 e-mails/dia) — ver `apps/accounts/emails.py` e addendum do ADR 0001. Chamado via API HTTP (não SMTP: Render bloqueia as portas SMTP no plano Free). Remetente é `imgpsi.app@gmail.com`, verificado em Brevo sem precisar de domínio próprio (trocamos do Resend, que exige domínio verificado) |
 | Erros | Sentry (plano Free) |
 | Qualidade | `pytest-django` + Ruff + GitHub Actions |
 
@@ -75,6 +75,14 @@ Um app só é criado quando a fase correspondente começa — não adiantar estr
 - Dado sensível de prontuário sempre criptografado em campo (`cryptography`/Fernet), chave fora do banco — desde o dia em que o app `clinical` nascer, não como retrofit depois.
 - Confirmação de pagamento **sempre** por webhook, nunca por redirecionamento do navegador.
 - Variáveis de ambiente em `.env.example`, nunca valor real commitado.
+
+## Confirmação de e-mail (convenção da Fase 1 em diante)
+
+Toda conta (`Usuario`) nasce com `email_verificado=False` e login é recusado até isso virar `True` (ver ADR 0001, `docs/decisions/0001-confirmacao-de-email-obrigatoria.md`). Ao criar uma conta nova em qualquer fluxo futuro (ex.: um novo jeito de cadastro na Fase 2+):
+
+- Chame `iniciar_verificacao_de_email(usuario)` (`apps/accounts/serializers.py`) depois de criar o `Usuario` — ele gera o link e dispara o e-mail (melhor esforço, nunca derruba a criação da conta).
+- **Não** devolva tokens de login na resposta a menos que `usuario.email_verificado` já seja `True` (ex.: reativação de uma conta que já tinha confirmado antes).
+- Para enviar qualquer outro e-mail transacional (lembrete de agendamento, recibo...), reaproveite `apps/accounts/emails.enviar_email()` em vez de duplicar a chamada ao Resend.
 
 ## Roadmap e próximos passos
 
