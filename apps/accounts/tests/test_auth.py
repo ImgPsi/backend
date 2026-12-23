@@ -90,7 +90,7 @@ class TestCadastroPsicologa:
             {
                 "nome_completo": "Ana Paula Silva",
                 "email": "ana@exemplo.com",
-                "cpf": "111.222.333-44",
+                "cpf": "987.654.321-00",
                 "crp": "02/999999",
                 "senha": "senha123",
             },
@@ -108,7 +108,7 @@ class TestCadastroPsicologa:
             {
                 "nome_completo": "Outra Pessoa",
                 "email": "isabela@exemplo.com",
-                "cpf": "000.000.000-00",
+                "cpf": "987.654.321-00",
                 "crp": "02/111111",
                 "senha": "senha123",
             },
@@ -122,7 +122,7 @@ class TestCadastroPsicologa:
             {
                 "nome_completo": "Ana Paula Silva",
                 "email": "ana2@exemplo.com",
-                "cpf": "111.222.333-44",
+                "cpf": "987.654.321-00",
                 "crp": "inválido",
                 "senha": "senha123",
             },
@@ -130,15 +130,93 @@ class TestCadastroPsicologa:
         )
         assert resp.status_code == 400
 
+    def test_cadastro_crp_duplicado(self, api, psicologa):
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Outra Pessoa",
+                "email": "outra@exemplo.com",
+                "cpf": "987.654.321-00",
+                "crp": psicologa.crp,
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "crp" in resp.data
+
+    def test_cadastro_cpf_fora_do_formato(self, api, db):
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Ana Paula Silva",
+                "email": "ana3@exemplo.com",
+                "cpf": "123",
+                "crp": "02/888888",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "cpf" in resp.data
+
+    def test_cadastro_cpf_com_digito_verificador_errado(self, api, db):
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Ana Paula Silva",
+                "email": "ana4@exemplo.com",
+                # Formato certo, mesma quantidade de números, mas dígito verificador inválido.
+                "cpf": "111.222.333-44",
+                "crp": "02/777777",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "cpf" in resp.data
+
+    def test_cadastro_cpf_duplicado(self, api, psicologa):
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Outra Pessoa",
+                "email": "outra2@exemplo.com",
+                "cpf": psicologa.cpf,
+                "crp": "02/666666",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "cpf" in resp.data
+
+    def test_cadastro_aceita_cpf_so_com_numeros(self, api, db):
+        resp = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {
+                "nome_completo": "Ana Paula Silva",
+                "email": "ana5@exemplo.com",
+                "cpf": "98765432100",
+                "crp": "02/555444",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201
+
     def test_cadastro_gera_slugs_unicos(self, api, db):
-        dados = {
-            "nome_completo": "Joana Pereira",
-            "cpf": "111.222.333-44",
-            "crp": "02/222222",
-            "senha": "senha123",
-        }
-        primeiro = api.post("/api/auth/psicologa/cadastro/", {**dados, "email": "joana1@exemplo.com"}, format="json")
-        segundo = api.post("/api/auth/psicologa/cadastro/", {**dados, "email": "joana2@exemplo.com"}, format="json")
+        dados = {"nome_completo": "Joana Pereira", "senha": "senha123"}
+        primeiro = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {**dados, "email": "joana1@exemplo.com", "cpf": "987.654.321-00", "crp": "02/222222"},
+            format="json",
+        )
+        segundo = api.post(
+            "/api/auth/psicologa/cadastro/",
+            {**dados, "email": "joana2@exemplo.com", "cpf": "135.792.468-28", "crp": "02/222223"},
+            format="json",
+        )
         assert primeiro.status_code == 201 and segundo.status_code == 201
         assert primeiro.data["psicologa"]["slug"] == "joana-pereira"
         assert segundo.data["psicologa"]["slug"] == "joana-pereira-2"
@@ -232,6 +310,64 @@ class TestCadastroPaciente:
             format="json",
         )
         assert resp.status_code == 400
+
+    def test_cadastro_cpf_invalido(self, api, psicologa):
+        resp = api.post(
+            "/api/auth/paciente/cadastro/",
+            {
+                "slug": "isabela-maria",
+                "nome": "Luiza Fernandes",
+                "cpf": "111.222.333-44",
+                "nascimento": "1990-09-30",
+                "telefone": "(81) 97777-2222",
+                "email": "luiza@exemplo.com",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "cpf" in resp.data
+
+    def test_cadastro_cpf_duplicado_na_mesma_psicologa(self, api, paciente_ativo):
+        resp = api.post(
+            "/api/auth/paciente/cadastro/",
+            {
+                "slug": "isabela-maria",
+                "nome": "Outro Paciente",
+                "cpf": paciente_ativo.cpf,
+                "nascimento": "1990-09-30",
+                "telefone": "(81) 97777-2222",
+                "email": "outro-paciente@exemplo.com",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_cadastro_mesmo_cpf_em_psicologas_diferentes_e_permitido(self, api, paciente_ativo, db):
+        """O mesmo CPF pode ser paciente de psicólogas diferentes — a duplicidade é só por psicóloga."""
+        outra_usuaria = Usuario.objects.create_user(email="outra-psi@exemplo.com", password="demo123")
+        PerfilPsicologa.objects.create(
+            usuario=outra_usuaria,
+            nome_completo="Outra Psicóloga",
+            cpf="987.654.321-00",
+            crp="02/777888",
+            slug="outra-psicologa",
+        )
+        resp = api.post(
+            "/api/auth/paciente/cadastro/",
+            {
+                "slug": "outra-psicologa",
+                "nome": "Rafael Almeida",
+                "cpf": paciente_ativo.cpf,
+                "nascimento": "1998-04-12",
+                "telefone": "(81) 98888-1111",
+                "email": "rafael2@exemplo.com",
+                "senha": "senha123",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201
 
 
 class TestConvite:
@@ -402,7 +538,7 @@ class TestVerificacaoEmail:
             {
                 "nome_completo": "Marina Alves",
                 "email": "marina@exemplo.com",
-                "cpf": "111.222.333-44",
+                "cpf": "135.792.468-28",
                 "crp": "02/333333",
                 "senha": "senha123",
             },

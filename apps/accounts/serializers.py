@@ -10,6 +10,8 @@ o estado de login só decodificando o access token, sem outra chamada.
 import re
 
 from django.contrib.auth import authenticate
+from django.db.models import F, Value
+from django.db.models.functions import Replace
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.text import slugify
@@ -20,6 +22,59 @@ from .models import Paciente, PerfilPsicologa, Usuario
 from .tokens import gerador_token_verificacao
 
 CRP_RE = re.compile(r"^\d{2}/\d{4,6}$")
+# Aceita com ou sem pontuação (000.000.000-00 ou só os 11 dígitos) — a
+# pontuação em si é descartada logo depois, ver `_validar_formato_cpf`.
+CPF_RE = re.compile(r"^\d{3}\.?\d{3}\.?\d{3}-?\d{2}$")
+
+
+def _normalizar_cpf(valor: str) -> str:
+    return re.sub(r"\D", "", valor or "")
+
+
+def _cpf_valido(cpf: str) -> bool:
+    """
+    Confere os dois dígitos verificadores pelo algoritmo oficial da
+    Receita Federal. O formato sozinho (`CPF_RE`) não pega um CPF como
+    "111.111.111-11": mesma quantidade de dígitos, formato certo, mas
+    matematicamente inválido (e mesmo assim um erro comum de digitação,
+    tipo repetir o mesmo número).
+    """
+    if len(cpf) != 11 or cpf == cpf[0] * 11:
+        return False
+
+    def _digito_verificador(parcial: str) -> str:
+        peso = len(parcial) + 1
+        soma = sum(int(digito) * (peso - indice) for indice, digito in enumerate(parcial))
+        resto = soma % 11
+        return "0" if resto < 2 else str(11 - resto)
+
+    return cpf[-2:] == _digito_verificador(cpf[:9]) + _digito_verificador(cpf[:10])
+
+
+def _validar_formato_cpf(valor: str) -> str:
+    """
+    Levanta `ValidationError` se o CPF não bater no formato ou nos
+    dígitos verificadores. Devolve só os dígitos (sem pontuação), que é
+    o que passa a ser gravado — ver `_cpf_em_uso` para a comparação
+    contra CPF antigo que ainda esteja salvo formatado (ex.: `seed_demo`).
+    """
+    valor = (valor or "").strip()
+    if not CPF_RE.match(valor):
+        raise serializers.ValidationError("CPF no formato 000.000.000-00 (ou só os números).")
+    cpf = _normalizar_cpf(valor)
+    if not _cpf_valido(cpf):
+        raise serializers.ValidationError("CPF inválido — confira os números digitados.")
+    return cpf
+
+
+def _cpf_em_uso(queryset, cpf: str) -> bool:
+    """Compara ignorando pontuação, pra pegar duplicata mesmo contra um CPF salvo formatado."""
+    sem_pontuacao = queryset.annotate(
+        cpf_normalizado=Replace(
+            Replace(Replace(F("cpf"), Value("."), Value("")), Value("-"), Value("")), Value(" "), Value("")
+        )
+    )
+    return sem_pontuacao.filter(cpf_normalizado=cpf).exists()
 
 
 def _tokens_para(usuario: Usuario, claims: dict) -> dict:
@@ -103,10 +158,18 @@ class CadastroPsicologaSerializer(serializers.Serializer):
             raise serializers.ValidationError("Já existe uma conta com esse e-mail.")
         return valor
 
+    def validate_cpf(self, valor):
+        cpf = _validar_formato_cpf(valor)
+        if _cpf_em_uso(PerfilPsicologa.objects.all(), cpf):
+            raise serializers.ValidationError("Já existe uma conta com esse CPF.")
+        return cpf
+
     def validate_crp(self, valor):
         valor = valor.strip()
         if not CRP_RE.match(valor):
             raise serializers.ValidationError("CRP no formato região/número (ex.: 02/123456).")
+        if PerfilPsicologa.objects.filter(crp=valor).exists():
+            raise serializers.ValidationError("Já existe uma conta com esse CRP.")
         return valor
 
     def create(self, dados) -> tuple[Usuario, PerfilPsicologa]:
@@ -178,14 +241,28 @@ class CadastroPacienteSerializer(serializers.Serializer):
     responsavel_nome = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
     responsavel_cpf = serializers.CharField(max_length=14, required=False, allow_blank=True, default="")
 
+    def validate_cpf(self, valor):
+        return _validar_formato_cpf(valor)
+
+    def validate_responsavel_cpf(self, valor):
+        # Opcional (só existe quando o paciente é menor) — sem checar duplicidade:
+        # o mesmo responsável pode ter mais de um filho cadastrado.
+        return _validar_formato_cpf(valor) if valor else valor
+
     def validate(self, dados):
         try:
             psicologa = PerfilPsicologa.objects.get(slug=dados["slug"])
         except PerfilPsicologa.DoesNotExist:
             raise serializers.ValidationError("Psicóloga não encontrada.")
         email = dados["email"].strip().lower()
-        if Paciente.objects.filter(psicologa=psicologa, email=email, ativo=True).exists():
+        pacientes_ativos = Paciente.objects.filter(psicologa=psicologa, ativo=True)
+        if pacientes_ativos.filter(email=email).exists():
             raise serializers.ValidationError('Você já tem cadastro com esse e-mail. Use a opção "Entrar".')
+        # Mesmo CPF em duas psicólogas diferentes é normal (a mesma pessoa pode ser
+        # paciente de mais de uma profissional) — por isso a checagem é só dentro
+        # desta psicóloga, igual à de e-mail logo acima.
+        if _cpf_em_uso(pacientes_ativos, dados["cpf"]):
+            raise serializers.ValidationError('Você já tem cadastro com esse CPF. Use a opção "Entrar".')
         dados["email"] = email
         dados["psicologa"] = psicologa
         return dados
